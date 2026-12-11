@@ -177,6 +177,16 @@ var punycodeErrorTestCases = [...]string{
 	"decode 9999999999a",  // "9999999999a" overflows the int32 calculation.
 
 	"encode " + strings.Repeat("x", 65536) + "\uff00", // int32 overflow.
+
+	// Labels longer than maxPunycodeLen runes are rejected.
+	"decode " + strings.Repeat("x", maxPunycodeLen+1) + "-",    // Basic code points only.
+	"decode " + strings.Repeat("x", maxPunycodeLen+1) + "-tda", // Too many basic code points.
+	"decode " + strings.Repeat("x", maxPunycodeLen) + "-tda",   // Insertion exceeds the limit.
+	"decode tda" + strings.Repeat("a", maxPunycodeLen),         // maxPunycodeLen+1 decoded runes.
+	"encode " + strings.Repeat("x", maxPunycodeLen+1),          // Basic code points only.
+	"encode " + strings.Repeat("\u00fc", maxPunycodeLen+1),     // Non-basic code points only.
+	"encode " + strings.Repeat("x", maxPunycodeLen) + "\u00fc", // Mixed code points.
+	"encode " + strings.Repeat("\u00fc", 4096),                 // Far over the limit.
 }
 
 func TestPunycodeErrors(t *testing.T) {
@@ -193,6 +203,71 @@ func TestPunycodeErrors(t *testing.T) {
 				tc = tc[:100] + "..." + tc[len(tc)-100:]
 			}
 			t.Errorf("no error for %s", tc)
+		}
+	}
+}
+
+func TestPunycodeMaxLen(t *testing.T) {
+	testCases := []struct {
+		name, s, encoded string
+	}{
+		{
+			name:    "basic",
+			s:       strings.Repeat("x", maxPunycodeLen),
+			encoded: strings.Repeat("x", maxPunycodeLen) + "-",
+		},
+		{
+			name:    "non-basic",
+			s:       strings.Repeat("ü", maxPunycodeLen),
+			encoded: "tda" + strings.Repeat("a", maxPunycodeLen-1),
+		},
+		{
+			name:    "mixed",
+			s:       strings.Repeat("x", maxPunycodeLen-1) + "ü",
+			encoded: "",
+		},
+	}
+	for _, tc := range testCases {
+		enc, err := encode("", tc.s)
+		if err != nil {
+			t.Errorf("%s: encode of %d runes: %v", tc.name, maxPunycodeLen, err)
+			continue
+		}
+		if tc.encoded != "" && enc != tc.encoded {
+			t.Errorf("%s: encode of %d runes: got %q, want %q", tc.name, maxPunycodeLen, enc, tc.encoded)
+		}
+		dec, err := decode(enc)
+		if err != nil {
+			t.Errorf("%s: decode of %d runes: %v", tc.name, maxPunycodeLen, err)
+			continue
+		}
+		if dec != tc.s {
+			t.Errorf("%s: round trip of %d runes: got %q, want %q", tc.name, maxPunycodeLen, dec, tc.s)
+		}
+
+		// One more rune exceeds the limit in both directions.
+		if _, err := encode("", tc.s+"ü"); err == nil {
+			t.Errorf("%s: encode of %d runes: got no error, want error", tc.name, maxPunycodeLen+1)
+		}
+		if _, err := decode(enc + "a"); err == nil {
+			t.Errorf("%s: decode of %d runes: got no error, want error", tc.name, maxPunycodeLen+1)
+		}
+	}
+}
+
+func TestToASCIIRejectsLongLabel(t *testing.T) {
+	label := strings.Repeat("ü", 4096) + ".com"
+	for _, p := range []struct {
+		name string
+		f    func(string) (string, error)
+	}{
+		{"ToASCII", ToASCII},
+		{"Punycode", Punycode.ToASCII},
+		{"Lookup", Lookup.ToASCII},
+		{"Display", Display.ToASCII},
+	} {
+		if _, err := p.f(label); err == nil {
+			t.Errorf("%s: got no error for a %d-rune label, want error", p.name, 4096)
 		}
 	}
 }
