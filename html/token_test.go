@@ -448,6 +448,21 @@ var tokenTests = []tokenTest{
 		`<p id=can't><p id=won't>`,
 		`<p id="can&#39;t">$<p id="won&#39;t">`,
 	},
+	{
+		"slash at end of unquoted attribute value",
+		`<p a=\>`,
+		`<p a="\">`,
+	},
+	{
+		"self-closing tag with attribute",
+		`<p a=/>`,
+		`<p a="/">`,
+	},
+	{
+		"self-closing tag with valueless attribute",
+		`<p a/>`,
+		`<p a=""/>`,
+	},
 }
 
 func TestTokenizer(t *testing.T) {
@@ -646,6 +661,14 @@ func TestReaderEdgeCases(t *testing.T) {
 	}
 }
 
+func TestSelfClosingTagValueConfusion(t *testing.T) {
+	z := NewTokenizer(strings.NewReader(`<p a=/>`))
+	tok := z.Next()
+	if tok != StartTagToken {
+		t.Fatalf("unexpected token type: got %s, want %s", tok, StartTagToken)
+	}
+}
+
 // zeroOneByteReader is like a strings.Reader that alternates between
 // returning 0 bytes and 1 byte at a time.
 type zeroOneByteReader struct {
@@ -746,3 +769,21 @@ func benchmarkTokenizer(b *testing.B, level int) {
 func BenchmarkRawLevelTokenizer(b *testing.B)  { benchmarkTokenizer(b, rawLevel) }
 func BenchmarkLowLevelTokenizer(b *testing.B)  { benchmarkTokenizer(b, lowLevel) }
 func BenchmarkHighLevelTokenizer(b *testing.B) { benchmarkTokenizer(b, highLevel) }
+
+func TestSelfClosingAfterBufferShift(t *testing.T) {
+	// The input is split so that the tokenizer's buffer is compacted after the
+	// last attribute value has been read but before the trailing "/>". The
+	// self-closing check must still compare against the shifted offsets.
+	for _, tc := range [][2]string{
+		{`xy<p a="y"`, `/>`},
+		{`xy<p a=x a="y"`, `/>`},
+	} {
+		z := NewTokenizer(io.MultiReader(strings.NewReader(tc[0]), strings.NewReader(tc[1])))
+		if tt := z.Next(); tt != TextToken {
+			t.Fatalf("%s%s: expected TextToken, got %s", tc[0], tc[1], tt)
+		}
+		if tt := z.Next(); tt != SelfClosingTagToken {
+			t.Errorf("%s%s: expected SelfClosingTagToken, got %s", tc[0], tc[1], tt)
+		}
+	}
+}
